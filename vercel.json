@@ -1,15 +1,40 @@
 {
-  "version": 2,
-  "builds": [
-    {
-      "src": "porttal_app.py",
-      "use": "@vercel/python"
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "portal": {
+      "root": ".",
+      "framework": "flask",
+      "entrypoint": "porttal_app.py"
+    },
+    "baton": {
+      "root": "開発(バトン)",
+      "framework": "flask"
+    },
+    "continuation": {
+      "root": "開発(継続)",
+      "framework": "flask"
+    },
+    "hackathon": {
+      "root": "開発(プログラミング)/ハッカソンを探す",
+      "framework": "flask"
     }
-  ],
-  "routes": [
+  },
+  "rewrites": [
     {
-      "src": "/(.*)",
-      "dest": "porttal_app.py"
+      "source": "/baton/(.*)",
+      "destination": { "service": "baton" }
+    },
+    {
+      "source": "/continuation/(.*)",
+      "destination": { "service": "continuation" }
+    },
+    {
+      "source": "/hackathon/(.*)",
+      "destination": { "service": "hackathon" }
+    },
+    {
+      "source": "/(.*)",
+      "destination": { "service": "portal" }
     }
   ]
 }
