@@ -43,11 +43,15 @@ function render() {
   VIEWS[currentView()]();
 }
 
-function show(view) {
+// push: true のときはブラウザの履歴に残す(「戻る」で前のタブに戻れる)
+function show(view, { push = false } = {}) {
   if (!VIEWS[view]) return;
   tabs.forEach((b) => b.setAttribute('aria-selected', b.dataset.t === view));
   Object.keys(VIEWS).forEach((v) => { $('v-' + v).hidden = v !== view; });
-  if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
+  if (location.hash !== '#' + view) {
+    if (push) history.pushState(null, '', '#' + view);
+    else history.replaceState(null, '', '#' + view);
+  }
   render();
 }
 
@@ -88,8 +92,13 @@ function setupReset() {
 async function start() {
   setRenderer(render);
   [initNow, initRole, initMeet, initHand, initTodo, initDict, initTimeline].forEach((f) => f());
-  tabs.forEach((b) => b.addEventListener('click', () => show(b.dataset.t)));
-  document.addEventListener('baton:goto', (e) => show(e.detail));
+  tabs.forEach((b) => b.addEventListener('click', () => show(b.dataset.t, { push: true })));
+  document.addEventListener('baton:goto', (e) => show(e.detail, { push: true }));
+  // ブラウザの「戻る」「進む」で、そのときのタブを表示し直す
+  window.addEventListener('popstate', () => {
+    const view = location.hash.slice(1);
+    show(VIEWS[view] ? view : 'now');
+  });
   setupReset();
 
   try {

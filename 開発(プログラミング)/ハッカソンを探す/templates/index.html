@@ -13,6 +13,21 @@
     </div>
   </section>
 
+  <section class="entry-guide row g-3 mb-3" aria-label="目的別の入口">
+    <div class="col-md-4">
+      <h2 class="h6 mb-1">何をしたいですか？</h2>
+      <p class="mb-0 small">大会を見つけて申し込む</p>
+    </div>
+    <div class="col-md-4">
+      <h2 class="h6 mb-1">チームを探す・作る</h2>
+      <p class="mb-0 small">一緒に開発する仲間を見つけます。</p>
+    </div>
+    <div class="col-md-4">
+      <h2 class="h6 mb-1">大会を主催する</h2>
+      <p class="mb-0 small">テーマや賞を設定して大会を募集します。</p>
+    </div>
+  </section>
+
   {# 詳細条件が1つでも指定されていればタブを開いておく #}
   {% set detail_used = filters.date_from or filters.date_to or filters.prize in ["yes", "no"] or filters.theme or filters.technology %}
 

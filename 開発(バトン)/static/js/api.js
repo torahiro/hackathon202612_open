@@ -1,6 +1,8 @@
 // サーバー(Flask)のAPIを呼ぶための小さなラッパー
 
 async function request(method, url, body) {
+  const apiPrefix = document.body.dataset.apiPrefix || '';
+  if (apiPrefix && url.startsWith('/')) url = `${apiPrefix}${url}`;
   const workspace = document.body.dataset.workspaceId;
   if (workspace) {
     const separator = url.includes('?') ? '&' : '?';

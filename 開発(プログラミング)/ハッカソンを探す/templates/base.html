@@ -11,7 +11,8 @@
 </head>
 <body class="app-body {% block body_class %}{% endblock %}"
       data-workspace-id="{% block baton_workspace_id %}{% endblock %}"
-      data-csrf-token="{% block baton_csrf_token %}{% endblock %}">
+      data-csrf-token="{% block baton_csrf_token %}{% endblock %}"
+      data-api-prefix="{{ request.script_root }}">
   <a class="skip-link" href="#main-content">本文へ移動</a>
   <nav class="navbar navbar-expand-lg app-navbar" aria-label="メインナビゲーション">
     <div class="container">
@@ -24,6 +25,9 @@
       </button>
       <div class="collapse navbar-collapse" id="app-navigation">
         <div class="navbar-nav app-nav-links">
+          {% if request.script_root %}
+          <a class="nav-link" href="/">← ポータル</a>
+          {% endif %}
           <a class="nav-link" href="{{ url_for('index') }}"
              {% if request.endpoint == "index" %}aria-current="page"{% endif %}>大会を探す</a>
           <a class="nav-link" href="{{ url_for('team_list') }}"

@@ -137,6 +137,9 @@ class Item(db.Model):
     stuck = db.Column(db.String(1000), default="")
     next_step = db.Column(db.String(1000), default="")
     branch = db.Column(db.String(200), default="")
+    assignee = db.Column(db.String(32), default="")
+    due_date = db.Column(db.String(10), default="")
+    accepted_at = db.Column(db.BigInteger)
     # ミーティング
     summary = db.Column(db.String(200), default="")
 
@@ -185,6 +188,9 @@ class Item(db.Model):
         data = {"id": self.id, "k": self.kind, "ts": self.ts}
         for key, column in self.FIELD_MAP.items():
             data[key] = getattr(self, column)
+        data["assignee"] = self.assignee or ""
+        data["dueDate"] = self.due_date or ""
+        data["acceptedAt"] = self.accepted_at
         data["solAt"] = self.sol_at
         data["ai"] = self.ai
         return data

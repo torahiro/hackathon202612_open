@@ -50,7 +50,6 @@ from models import (
     Member,
     MeetingNote,
     Project,
-    QuizAnswer,
     now_ms,
 )
 from routes.api_hints import bp as hints_bp
@@ -141,10 +140,12 @@ def _sync_workspace(team_id, get_main_db):
         """,
         (team_id,),
     ).fetchall()
+    active_member_ids = set()
     for sort, row in enumerate(joined_members):
         member_id = hashlib.sha256(
             f"{team_id}:{row['user_id']}".encode("utf-8")
         ).hexdigest()[:32]
+        active_member_ids.add(member_id)
         member = baton_db.session.get(Member, member_id)
         if member is None:
             member = Member(
@@ -159,7 +160,23 @@ def _sync_workspace(team_id, get_main_db):
             baton_db.session.add(member)
         else:
             member.name = row["name"]
+            member.color = MEMBER_COLORS[sort % len(MEMBER_COLORS)]
+            member.role = (
+                "チームリーダー" if row["role"] == "leader" else "メンバー"
+            )
+            member.scope = row["part"] or ""
             member.sort = sort
+
+    for member in Member.query.filter_by(workspace_id=team_id).all():
+        if member.id not in active_member_ids:
+            Duty.query.filter_by(
+                workspace_id=team_id,
+                member_id=member.id,
+            ).update(
+                {Duty.member_id: None},
+                synchronize_session=False,
+            )
+            baton_db.session.delete(member)
 
     baton_db.session.commit()
 
@@ -189,25 +206,42 @@ def _ensure_workspace_columns(app):
         for model in WORKSPACE_MODELS:
             table = model.__tablename__
             columns = {column["name"] for column in inspector.get_columns(table)}
-            if "workspace_id" not in columns:
-                with baton_db.engine.begin() as connection:
-                    connection.exec_driver_sql(
-                        f"ALTER TABLE {table} ADD COLUMN workspace_id INTEGER"
-                    )
+            for column in model.__table__.columns:
+                if column.name not in columns:
+                    column_type = column.type.compile(baton_db.engine.dialect)
+                    with baton_db.engine.begin() as connection:
+                        preparer = connection.dialect.identifier_preparer
+                        connection.exec_driver_sql(
+                            f"ALTER TABLE {preparer.quote(table)} ADD COLUMN "
+                            f"{preparer.quote(column.name)} {column_type}"
+                        )
 
 
 def register_baton(app, get_main_db):
+    default_baton_path = Path(app.instance_path) / "baton.db"
     baton_path = Path(
         os.environ.get(
             "BATON_DATABASE_PATH",
-            str(Path(app.instance_path) / "baton.db"),
+            str(default_baton_path),
         )
     )
-    baton_path.parent.mkdir(parents=True, exist_ok=True)
-    app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{baton_path}"
+    # DATABASE_URL(Neon)があればチームボードも Postgres の finder_baton スキーマに保存する
+    import dbcompat
+
+    if not dbcompat.using_postgres():
+        baton_path.parent.mkdir(parents=True, exist_ok=True)
+    uri, engine_options = dbcompat.sqlalchemy_settings(
+        os.environ.get("FINDER_BATON_DB_SCHEMA", "finder_baton"), baton_path
+    )
+    app.config["SQLALCHEMY_DATABASE_URI"] = uri
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = engine_options
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
     app.config["ANTHROPIC_API_KEY"] = os.environ.get("ANTHROPIC_API_KEY", "")
     app.config["CLAUDE_MODEL"] = os.environ.get("CLAUDE_MODEL", "claude-haiku-5-5")
+    app.config["REVIVE_URL"] = os.environ.get(
+        "REVIVE_URL",
+        "/showcase" if os.environ.get("VERCEL") else "http://127.0.0.1:5001",
+    )
     baton_db.init_app(app)
 
     workspace_bp = Blueprint(
@@ -905,15 +939,6 @@ def register_baton(app, get_main_db):
         )
 
     app.register_blueprint(workspace_bp)
-
-    # バトン画面のヘッダーにある「Reviveに投稿」ボタンの行き先
-    revive_bp = Blueprint("pages", __name__, url_prefix="/baton")
-
-    @revive_bp.get("/to-revive")
-    def to_revive():
-        return redirect(os.environ.get("REVIVE_URL", "/showcase").rstrip("/") + "/apps/new")
-
-    app.register_blueprint(revive_bp)
     for blueprint in (state_bp, items_bp, team_bp, meeting_bp, hints_bp):
         app.register_blueprint(blueprint)
     _ensure_workspace_columns(app)

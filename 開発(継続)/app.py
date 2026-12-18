@@ -15,18 +15,51 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# Vercelでは /tmp 以外に書き込めないので、instance/ を /tmp に置く
-app = Flask(__name__, instance_relative_config=True,
-            instance_path="/tmp/continuation" if os.environ.get("VERCEL") else None)
-app.secret_key = os.environ.get("SECRET_KEY", "dev-secret-change-me")
+# リポジトリ直下の dbcompat.py(SQLite / Postgres 切り替え部品)を読めるようにする
+import sys  # noqa: E402
 
+_REPO_ROOT = os.path.dirname(BASE_DIR)
+if _REPO_ROOT not in sys.path:
+    sys.path.append(_REPO_ROOT)
+import dbcompat  # noqa: E402
+
+# DATABASE_URL(Neon)があればデータは Postgres の revive スキーマに保存する。無ければ instance/ の SQLite
+# Vercel はプログラムのフォルダに書き込めないので、作業用ファイルだけ /tmp に置く(データは置かない)
+instance_path = os.environ.get("REVIVE_INSTANCE_PATH")
+if instance_path is None and os.environ.get("VERCEL"):
+    instance_path = "/tmp/g5-hakkason/showcase"
+app = Flask(__name__, instance_relative_config=True, instance_path=instance_path)
 # データベースは instance/ フォルダに置く(Flaskの標準的な置き場所)
 os.makedirs(app.instance_path, exist_ok=True)
-DB_PATH = os.path.join(app.instance_path, "revive.db")
+
+
+def _file_secret_key():
+    # instance/.flask-secret-key に作って使い回す(再起動してもログインが切れない)
+    path = os.path.join(app.instance_path, ".flask-secret-key")
+    if not os.path.exists(path):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(os.urandom(32).hex())
+        os.chmod(path, 0o600)
+    with open(path, encoding="utf-8") as f:
+        return f.read().strip()
+
+
+app.secret_key = dbcompat.stable_secret_key("revive", _file_secret_key)
+DB_PATH = os.environ.get(
+    "REVIVE_DATABASE_PATH",
+    os.path.join(app.instance_path, "revive.db"),
+)
+os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
+DB_SCHEMA = os.environ.get("REVIVE_DB_SCHEMA", "revive")
+dbcompat.warn_if_vercel_without_database("showcase")
 
 # 以前の場所(app.pyと同じフォルダ)にDBがあれば instance/ へ移動する
 OLD_DB_PATH = os.path.join(BASE_DIR, "revive.db")
-if os.path.exists(OLD_DB_PATH) and not os.path.exists(DB_PATH):
+if (
+    not os.environ.get("REVIVE_DATABASE_PATH")
+    and os.path.exists(OLD_DB_PATH)
+    and not os.path.exists(DB_PATH)
+):
     os.replace(OLD_DB_PATH, DB_PATH)
 
 # バトン(チーム開発の打ち合わせ・引き継ぎアプリ)との連携
@@ -60,9 +93,7 @@ PLATFORMS = ["PythonAnywhere", "Render", "Vercel", "Netlify", "GitHub Pages",
 # ---------- DB ----------
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(DB_PATH)
-        g.db.row_factory = sqlite3.Row
-        g.db.execute("PRAGMA foreign_keys = ON")
+        g.db = dbcompat.connect(DB_PATH, DB_SCHEMA)
     return g.db
 
 
@@ -74,7 +105,7 @@ def close_db(_):
 
 
 def init_db():
-    db = sqlite3.connect(DB_PATH)
+    db = dbcompat.connect(DB_PATH, DB_SCHEMA)
     db.executescript("""
     CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,

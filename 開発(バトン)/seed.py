@@ -60,6 +60,18 @@ def seed_if_empty():
     seed()
 
 
+def ensure_default_project():
+    if Project.query.filter_by(workspace_id=None).first():
+        return
+    db.session.add(
+        Project(
+            name="チーム開発ボード",
+            deadline=now_ms() + 24 * 60 * 60 * 1000,
+        )
+    )
+    db.session.commit()
+
+
 def seed():
     current_time = now_ms()
     db.session.add(
@@ -86,6 +98,8 @@ def seed():
             )
         )
 
+    # Postgres は外部キーを確認するので、メンバーを先に保存してから役割を入れる
+    db.session.flush()
     for key, *_ in DUTY_DEFS:
         db.session.add(Duty(key=key, member_id=DUTIES.get(key)))
 

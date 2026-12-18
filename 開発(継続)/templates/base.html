@@ -10,6 +10,7 @@
 <header class="top">
   <a class="logo" href="{{ url_for('index') }}">Revive<span>♻</span></a>
   <nav>
+    {% if request.script_root %}<a href="/">← ポータル</a>{% endif %}
     {% if me %}
       <a class="btn primary" href="{{ url_for('new_app') }}">＋ アプリを投稿</a>
       <a href="{{ url_for('user_page', username=me.username) }}">@{{ me.username }}</a>

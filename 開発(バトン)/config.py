@@ -10,21 +10,32 @@ except ImportError:  # python-dotenv が入っていなくても動くように�
     pass
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
-# Vercelでは /tmp 以外に書き込めないので、DBなどの置き場所を /tmp に変える
-INSTANCE_DIR = "/tmp/baton" if os.environ.get("VERCEL") else os.path.join(BASE_DIR, "instance")
-SECRET_FILE = Path(INSTANCE_DIR) / ".flask-secret-key"
+
+# リポジトリ直下の dbcompat.py(SQLite / Postgres 切り替え部品)を読めるようにする
+import sys  # noqa: E402
+
+if os.path.dirname(BASE_DIR) not in sys.path:
+    sys.path.append(os.path.dirname(BASE_DIR))
+import dbcompat  # noqa: E402
+
+# Vercel はプログラムのフォルダに書き込めないので、作業用ファイルだけ /tmp に置く(データは DATABASE_URL の DB に置く)
+DEFAULT_INSTANCE_PATH = (
+    Path(os.environ["BATON_INSTANCE_PATH"])
+    if os.environ.get("BATON_INSTANCE_PATH")
+    else Path("/tmp/g5-hakkason/baton")
+    if os.environ.get("VERCEL")
+    else Path(BASE_DIR) / "instance"
+)
+SECRET_FILE = DEFAULT_INSTANCE_PATH / ".flask-secret-key"
 
 
 def _flag(name, default):
     return os.environ.get(name, default).lower() in ("1", "true", "yes", "on")
 
 
-def _secret_key():
-    configured = os.environ.get("SECRET_KEY")
-    if configured:
-        return configured
-    SECRET_FILE.parent.mkdir(parents=True, exist_ok=True)
+def _file_secret_key():
     try:
+        SECRET_FILE.parent.mkdir(parents=True, exist_ok=True)
         SECRET_FILE.touch(mode=0o600, exist_ok=True)
         if SECRET_FILE.stat().st_size == 0:
             SECRET_FILE.write_text(os.urandom(32).hex(), encoding="utf-8")
@@ -35,16 +46,27 @@ def _secret_key():
 
 
 class Config:
-    SECRET_KEY = _secret_key()
+    SECRET_KEY = dbcompat.stable_secret_key("baton", _file_secret_key)
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = os.environ.get("SESSION_COOKIE_SAMESITE", "Lax")
     SESSION_COOKIE_SECURE = _flag("SESSION_COOKIE_SECURE", "0")
     WTF_CSRF_TIME_LIMIT = int(os.environ.get("WTF_CSRF_TIME_LIMIT", "3600"))
 
     # データベース(デフォルトは instance/baton.db のSQLite)
-    SQLALCHEMY_DATABASE_URI = os.environ.get(
-        "DATABASE_URL", "sqlite:///" + os.path.join(INSTANCE_DIR, "baton.db")
+    # SQLite のときの保存先(Vercel では /tmp。読み取り専用のプログラムのフォルダには書けない)
+    DEFAULT_DATABASE_PATH = os.environ.get("BATON_DATABASE_PATH") or str(
+        DEFAULT_INSTANCE_PATH / "baton.db"
     )
+    # DATABASE_URL が Postgres(Neon)なら baton スキーマに保存する。無ければ SQLite ファイル
+    if dbcompat.using_postgres():
+        SQLALCHEMY_DATABASE_URI, SQLALCHEMY_ENGINE_OPTIONS = dbcompat.sqlalchemy_settings(
+            os.environ.get("BATON_DB_SCHEMA", "baton"), DEFAULT_DATABASE_PATH
+        )
+    else:
+        SQLALCHEMY_DATABASE_URI = os.environ.get(
+            "DATABASE_URL", "sqlite:///" + DEFAULT_DATABASE_PATH
+        )
+        SQLALCHEMY_ENGINE_OPTIONS = {}
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 
     # 初回起動時にサンプルデータを入れるか
@@ -56,7 +78,11 @@ class Config:
     DEBUG = _flag("BATON_DEBUG", "0")
 
     # Revive(継続開発アプリ)のURL。「Reviveに投稿」ボタンの行き先
-    REVIVE_URL = os.environ.get("REVIVE_URL", "http://127.0.0.1:5001")
+    # Vercel(入口ページ経由)では同じサイトの /showcase。手元で単体起動するときは5001番
+    REVIVE_URL = os.environ.get(
+        "REVIVE_URL",
+        "/showcase" if os.environ.get("VERCEL") else "http://127.0.0.1:5001",
+    )
 
     # 「Claudeにもっと聞く」機能(APIキーがあるときだけ有効)
     ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
@@ -66,5 +92,6 @@ class Config:
 class TestConfig(Config):
     TESTING = True
     SQLALCHEMY_DATABASE_URI = "sqlite:///:memory:"
+    SQLALCHEMY_ENGINE_OPTIONS = {}
     ANTHROPIC_API_KEY = ""
     SEED_SAMPLE = True

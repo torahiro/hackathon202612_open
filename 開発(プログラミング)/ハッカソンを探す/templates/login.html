@@ -13,6 +13,9 @@
       <span class="app-brand-mark" aria-hidden="true">H</span>
       <span>ハッカソンを探す</span>
     </a>
+    {% if request.script_root %}
+    <a class="d-block text-center small text-secondary mb-3" href="/">← ポータルに戻る</a>
+    {% endif %}
     <div class="card auth-card">
       <div class="card-body p-4">
         <p class="eyebrow text-center">WELCOME BACK</p>
