@@ -1,0 +1,10 @@
+# 入口ページ(portal_app.py)用
+# portal_app.py は3つのアプリ(探す・バトン・継続)をまとめて読み込むので、
+# 3つ分のライブラリと baton_integration.py が使うものをここに全部書く
+Flask>=3.0,<4.0
+Flask-SQLAlchemy>=3.1,<4.0
+Flask-WTF>=1.2,<2.0
+pyotp>=2.9,<3.0
+python-dotenv>=1.0
+# 「Claudeにもっと聞く」を使うときだけ必要
+anthropic>=0.40
