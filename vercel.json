@@ -4,7 +4,7 @@
     "portal": {
       "root": ".",
       "framework": "flask",
-      "entrypoint": "porttal_app.py"
+      "entrypoint": "portal_app.py"
     },
     "baton": {
       "root": "開発(バトン)",
