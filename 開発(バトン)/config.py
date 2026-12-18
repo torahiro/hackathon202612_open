@@ -10,7 +10,9 @@ except ImportError:  # python-dotenv が入っていなくても動くように�
     pass
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
-SECRET_FILE = Path(BASE_DIR) / "instance" / ".flask-secret-key"
+# Vercelでは /tmp 以外に書き込めないので、DBなどの置き場所を /tmp に変える
+INSTANCE_DIR = "/tmp/baton" if os.environ.get("VERCEL") else os.path.join(BASE_DIR, "instance")
+SECRET_FILE = Path(INSTANCE_DIR) / ".flask-secret-key"
 
 
 def _flag(name, default):
@@ -41,7 +43,7 @@ class Config:
 
     # データベース(デフォルトは instance/baton.db のSQLite)
     SQLALCHEMY_DATABASE_URI = os.environ.get(
-        "DATABASE_URL", "sqlite:///" + os.path.join(BASE_DIR, "instance", "baton.db")
+        "DATABASE_URL", "sqlite:///" + os.path.join(INSTANCE_DIR, "baton.db")
     )
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 

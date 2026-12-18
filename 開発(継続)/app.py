@@ -15,7 +15,9 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-app = Flask(__name__, instance_relative_config=True)
+# Vercelでは /tmp 以外に書き込めないので、instance/ を /tmp に置く
+app = Flask(__name__, instance_relative_config=True,
+            instance_path="/tmp/continuation" if os.environ.get("VERCEL") else None)
 app.secret_key = os.environ.get("SECRET_KEY", "dev-secret-change-me")
 
 # データベースは instance/ フォルダに置く(Flaskの標準的な置き場所)

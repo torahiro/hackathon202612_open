@@ -68,6 +68,8 @@ def _load_app(url_prefix, folder):
     # ログイン情報(Cookie)がアプリ同士で上書きし合わないように分ける
     flask_app.config["SESSION_COOKIE_NAME"] = "session_" + url_prefix.strip("/")
     flask_app.config["SESSION_COOKIE_PATH"] = url_prefix
+    # 「Reviveに投稿」ボタンは同じサイトの /showcase に飛ばす
+    flask_app.config["REVIVE_URL"] = "/showcase"
     return flask_app
 
 
@@ -98,6 +100,10 @@ def application(environ, start_response):
             if page.startswith(prefix + "/"):
                 return flask_app(environ, start_response)
     return dispatcher(environ, start_response)
+
+
+# Vercel は「app」という名前を探すので、同じものを app としても出しておく
+app = application
 
 
 if __name__ == "__main__":

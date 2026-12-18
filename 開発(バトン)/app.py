@@ -9,14 +9,14 @@ import os
 from flask import Flask
 from sqlalchemy import inspect
 
-from config import Config
+from config import Config, INSTANCE_DIR
 from extensions import db
 from routes import register_blueprints
 from seed import seed_if_empty
 
 
 def create_app(config_class=Config):
-    app = Flask(__name__, instance_relative_config=True)
+    app = Flask(__name__, instance_relative_config=True, instance_path=INSTANCE_DIR)
     app.config.from_object(config_class)
 
     # SQLiteのファイルを置く instance/ フォルダを用意する

@@ -358,7 +358,9 @@ class AwardForm(FlaskForm):
     submit = SubmitField("受賞を登録")
 
 
-app = Flask(__name__, template_folder="templates")
+# Vercelでは /tmp 以外に書き込めないので、instance/ を /tmp に置く
+app = Flask(__name__, template_folder="templates",
+            instance_path="/tmp/finder" if os.environ.get("VERCEL") else None)
 
 
 def _persistent_secret_key():
@@ -385,7 +387,7 @@ app.config["WTF_CSRF_TIME_LIMIT"] = int(os.environ.get("WTF_CSRF_TIME_LIMIT", "3
 AUTH_VERSION = "totp-v1"
 app.config["DATABASE"] = os.environ.get(
     "DATABASE_PATH",
-    str(Path(app.root_path) / "users.db"),
+    str(Path(app.instance_path if os.environ.get("VERCEL") else app.root_path) / "users.db"),
 )
 
 
