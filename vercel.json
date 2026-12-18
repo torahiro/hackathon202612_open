@@ -5,33 +5,9 @@
       "root": ".",
       "framework": "flask",
       "entrypoint": "portal_app.py"
-    },
-    "baton": {
-      "root": "開発(バトン)",
-      "framework": "flask"
-    },
-    "continuation": {
-      "root": "開発(継続)",
-      "framework": "flask"
-    },
-    "hackathon": {
-      "root": "開発(プログラミング)/ハッカソンを探す",
-      "framework": "flask"
     }
   },
   "rewrites": [
-    {
-      "source": "/baton/(.*)",
-      "destination": { "service": "baton" }
-    },
-    {
-      "source": "/continuation/(.*)",
-      "destination": { "service": "continuation" }
-    },
-    {
-      "source": "/hackathon/(.*)",
-      "destination": { "service": "hackathon" }
-    },
     {
       "source": "/(.*)",
       "destination": { "service": "portal" }

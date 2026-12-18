@@ -905,6 +905,15 @@ def register_baton(app, get_main_db):
         )
 
     app.register_blueprint(workspace_bp)
+
+    # バトン画面のヘッダーにある「Reviveに投稿」ボタンの行き先
+    revive_bp = Blueprint("pages", __name__, url_prefix="/baton")
+
+    @revive_bp.get("/to-revive")
+    def to_revive():
+        return redirect(os.environ.get("REVIVE_URL", "/showcase").rstrip("/") + "/apps/new")
+
+    app.register_blueprint(revive_bp)
     for blueprint in (state_bp, items_bp, team_bp, meeting_bp, hints_bp):
         app.register_blueprint(blueprint)
     _ensure_workspace_columns(app)
