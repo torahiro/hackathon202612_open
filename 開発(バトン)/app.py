@@ -9,14 +9,21 @@ import os
 from flask import Flask
 from sqlalchemy import inspect
 
-from config import Config, INSTANCE_DIR
+from config import Config
 from extensions import db
 from routes import register_blueprints
-from seed import seed_if_empty
+from seed import ensure_default_project, seed_if_empty
 
 
 def create_app(config_class=Config):
-    app = Flask(__name__, instance_relative_config=True, instance_path=INSTANCE_DIR)
+    instance_path = os.environ.get("BATON_INSTANCE_PATH")
+    if instance_path is None and os.environ.get("VERCEL"):
+        instance_path = "/tmp/g5-hakkason/baton"
+    app = Flask(
+        __name__,
+        instance_relative_config=True,
+        instance_path=instance_path,
+    )
     app.config.from_object(config_class)
 
     # SQLiteのファイルを置く instance/ フォルダを用意する
@@ -30,6 +37,8 @@ def create_app(config_class=Config):
         add_missing_columns()
         if app.config.get("SEED_SAMPLE", True):
             seed_if_empty()
+        else:
+            ensure_default_project()
 
     return app
 

@@ -25,6 +25,21 @@ def test_state_has_sample_data(client):
     assert any("提出担当" in a["text"] for a in d["alerts"])
 
 
+def test_state_works_without_sample_data():
+    class EmptyConfig(TestConfig):
+        SEED_SAMPLE = False
+
+    app = create_app(EmptyConfig)
+    with app.test_client() as empty_client:
+        response = empty_client.get("/api/state")
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["project"]["name"] == "チーム開発ボード"
+    assert data["members"] == []
+    assert data["items"] == []
+
+
 def test_resolve_blocker_goes_to_dict(client):
     d = client.get("/api/state").get_json()
     blocker = next(i for i in d["items"] if i["k"] == "block" and i["open"])
@@ -61,6 +76,57 @@ def test_validation(client):
     assert client.post("/api/items", json={"k": "todo", "tx": ""}).status_code == 400
     assert client.patch("/api/members/mina", json={"state": "angry"}).status_code == 400
     assert client.get("/api/hints/99999").status_code == 404
+
+
+def test_accept_handoff_records_assignee_and_due_date(client):
+    handoff = client.post(
+        "/api/items",
+        json={
+            "k": "hand",
+            "who": "sato",
+            "to": "ken",
+            "next": "フロントからAPIを呼ぶ",
+        },
+    ).get_json()
+
+    response = client.post(
+        f"/api/items/{handoff['id']}/accept",
+        json={"assignee": "ken", "dueDate": "2026-12-19"},
+    )
+
+    assert response.status_code == 200
+    accepted = response.get_json()
+    assert accepted["acceptedAt"] is not None
+    assert accepted["assignee"] == "ken"
+    assert accepted["dueDate"] == "2026-12-19"
+    assert client.post(
+        f"/api/items/{handoff['id']}/accept",
+        json={"assignee": "ken", "dueDate": "2026-12-20"},
+    ).status_code == 409
+
+
+def test_accept_handoff_rejects_invalid_item_member_and_date(client):
+    handoff = client.post(
+        "/api/items",
+        json={"k": "hand", "who": "sato", "next": "APIを接続"},
+    ).get_json()
+    todo = client.post(
+        "/api/items",
+        json={"k": "todo", "tx": "スライドを作る"},
+    ).get_json()
+
+    assert client.post(
+        f"/api/items/{todo['id']}/accept",
+        json={"assignee": "ken", "dueDate": "2026-12-19"},
+    ).status_code == 400
+    assert client.post(
+        f"/api/items/{handoff['id']}/accept",
+        json={"assignee": "missing", "dueDate": "2026-12-19"},
+    ).status_code == 400
+    assert client.post(
+        f"/api/items/{handoff['id']}/accept",
+        json={"assignee": "ken", "dueDate": "2026-02-30"},
+    ).status_code == 400
 
 
 def test_similarity_japanese():

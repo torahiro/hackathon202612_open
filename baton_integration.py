@@ -136,11 +136,15 @@ def _ensure_workspace_columns(app):
         for model in WORKSPACE_MODELS:
             table = model.__tablename__
             columns = {column["name"] for column in inspector.get_columns(table)}
-            if "workspace_id" not in columns:
-                with baton_db.engine.begin() as connection:
-                    connection.exec_driver_sql(
-                        f"ALTER TABLE {table} ADD COLUMN workspace_id INTEGER"
-                    )
+            for column in model.__table__.columns:
+                if column.name not in columns:
+                    column_type = column.type.compile(baton_db.engine.dialect)
+                    with baton_db.engine.begin() as connection:
+                        preparer = connection.dialect.identifier_preparer
+                        connection.exec_driver_sql(
+                            f"ALTER TABLE {preparer.quote(table)} ADD COLUMN "
+                            f"{preparer.quote(column.name)} {column_type}"
+                        )
 
 
 def register_baton(app, get_main_db):

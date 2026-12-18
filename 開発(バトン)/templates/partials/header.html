@@ -11,7 +11,10 @@
     <div class="meta">
       <div class="mem" id="mem"></div>
       <div class="clock"><span>提出まで</span><b id="left">--:--:--</b></div>
-      <a class="to-revive" href="{{ url_for('pages.to_revive') }}" target="_blank" rel="noopener" title="完成したアプリをReviveに投稿して、フィードバックをもらう">Reviveに投稿</a>
+      {% if request.script_root and baton_team_id is not defined %}
+      <a class="to-portal" href="/">← ポータル</a>
+      {% endif %}
+      <a class="to-revive" href="{{ config.REVIVE_URL.rstrip('/') }}/apps/new" target="_blank" rel="noopener" title="完成したアプリをReviveに投稿して、フィードバックをもらう">Reviveに投稿</a>
     </div>
   </div>
   <nav role="tablist" id="tabs">

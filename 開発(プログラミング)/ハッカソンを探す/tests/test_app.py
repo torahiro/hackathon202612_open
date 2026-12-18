@@ -31,6 +31,25 @@ from baton_integration import (
     daily_quiz,
 )
 from werkzeug.security import check_password_hash
+import dbcompat
+
+
+def db_connect():
+    # SQLite でも Postgres(DATABASE_URL があるとき)でも同じ書き方でつなぐ
+    if not dbcompat.using_postgres():
+        return sqlite3.connect(app.config["DATABASE"])
+    return dbcompat.connect(app.config["DATABASE"], app.config["DB_SCHEMA"])
+
+
+def reset_postgres_schema(schema):
+    import psycopg
+
+    with psycopg.connect(dbcompat.plain_url(), autocommit=True) as connection:
+        connection.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+        connection.execute(f'CREATE SCHEMA "{schema}"')
+
+
+SQLITE_ONLY = unittest.skipIf(dbcompat.using_postgres(), "SQLite の古いDBを移行するテスト")
 
 
 class HackathonPagesTestCase(unittest.TestCase):
@@ -41,7 +60,10 @@ class HackathonPagesTestCase(unittest.TestCase):
             SECRET_KEY="test-secret",
             WTF_CSRF_ENABLED=False,
             DATABASE=str(Path(self.temp_dir.name) / "test.db"),
+            DB_SCHEMA="finder_test",
         )
+        if dbcompat.using_postgres():
+            reset_postgres_schema("finder_test")
         with app.app_context():
             for model in (
                 HealthCheckIn,
@@ -63,7 +85,7 @@ class HackathonPagesTestCase(unittest.TestCase):
         self.client.get("/")
         self.seed_result = app.test_cli_runner().invoke(args=["seed"])
         self.assertEqual(self.seed_result.exit_code, 0, self.seed_result.output)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             self.internal_event_id = connection.execute(
                 "SELECT id FROM Taikai WHERE title = ?",
                 ("サンプル：地域課題解決ハッカソン",),
@@ -87,7 +109,7 @@ class HackathonPagesTestCase(unittest.TestCase):
         }
         registered = client.post("/register", data=registration)
         self.assertEqual(registered.status_code, 302)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             secret = connection.execute(
                 "SELECT totp_secret FROM users WHERE email = ?",
                 (email,),
@@ -101,7 +123,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             return user_session["user_id"]
 
     def set_admin(self, email):
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             connection.execute(
                 "UPDATE users SET role = 'admin' WHERE email = ?",
                 (email,),
@@ -133,7 +155,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             },
         )
         self.assertEqual(response.status_code, 302)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             return connection.execute(
                 "SELECT id FROM teams WHERE name = ?",
                 (name,),
@@ -167,7 +189,7 @@ class HackathonPagesTestCase(unittest.TestCase):
 
     def test_organizer_detail_directs_to_event_management(self):
         user_id = self.register_and_login(email="organizer@example.com")
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             connection.execute(
                 "UPDATE Taikai SET organizer_id = ? WHERE id = ?",
                 (user_id, self.internal_event_id),
@@ -194,7 +216,7 @@ class HackathonPagesTestCase(unittest.TestCase):
         self.assertIn("申請中".encode(), response.data)
 
     def test_search_filters_by_format_date_theme_technology_and_prize(self):
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             connection.execute(
                 """
                 UPDATE Taikai
@@ -235,7 +257,7 @@ class HackathonPagesTestCase(unittest.TestCase):
     def test_team_list_shows_joined_teams_separately_from_search_results(self):
         self.register_and_login()
         self.create_team("自分の参加チーム")
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             connection.execute(
                 "UPDATE teams SET is_recruiting = 0 WHERE name = ?",
                 ("自分の参加チーム",),
@@ -256,6 +278,20 @@ class HackathonPagesTestCase(unittest.TestCase):
         page = self.client.get(f"/baton/{first_team}/")
         self.assertEqual(page.status_code, 200)
         self.assertIn("バトン".encode(), page.data)
+        mounted_page = self.client.get(
+            f"/baton/{first_team}/",
+            environ_overrides={"SCRIPT_NAME": "/finder"},
+        )
+        self.assertIn(b'data-api-prefix="/finder"', mounted_page.data)
+        mounted_state = self.client.get(
+            f"/api/state?workspace={first_team}",
+            environ_overrides={"SCRIPT_NAME": "/finder"},
+        )
+        self.assertEqual(mounted_state.status_code, 200)
+        self.assertIn(
+            b'href="http://127.0.0.1:5001/apps/new"',
+            page.data,
+        )
         token = re.search(rb'data-csrf-token="([^"]+)"', page.data).group(1).decode()
         stylesheet = self.client.get("/baton/static/css/base.css")
         self.assertEqual(stylesheet.status_code, 200)
@@ -323,7 +359,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             "member@example.com",
             client=member_client,
         )
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             connection.execute(
                 """
                 INSERT INTO team_members (team_id, user_id, role, status)
@@ -341,6 +377,100 @@ class HackathonPagesTestCase(unittest.TestCase):
             headers={"X-CSRFToken": member_token},
         )
         self.assertEqual(member_reset.status_code, 403)
+
+    def test_baton_workspace_syncs_changed_and_removed_team_members(self):
+        self.register_and_login("roster-owner@example.com")
+        team_id = self.create_team("名簿同期テスト")
+        member_client = app.test_client()
+        member_id = self.register_and_login(
+            "roster-member@example.com",
+            client=member_client,
+        )
+        with db_connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO team_members (team_id, user_id, role, part, status)
+                VALUES (?, ?, 'member', 'フロントエンド', 'joined')
+                """,
+                (team_id, member_id),
+            )
+
+        initial_state = self.client.get(
+            f"/api/state?workspace={team_id}",
+        ).get_json()
+        baton_member_id = next(
+            member["id"]
+            for member in initial_state["members"]
+            if member["scope"] == "フロントエンド"
+        )
+        with db_connect() as connection:
+            connection.execute(
+                """
+                UPDATE team_members
+                SET role = 'leader', part = 'バックエンド'
+                WHERE team_id = ? AND user_id = ?
+                """,
+                (team_id, member_id),
+            )
+
+        changed_state = self.client.get(
+            f"/api/state?workspace={team_id}",
+        ).get_json()
+        changed_member = next(
+            member
+            for member in changed_state["members"]
+            if member["id"] == baton_member_id
+        )
+        self.assertEqual(changed_member["role"], "チームリーダー")
+        self.assertEqual(changed_member["scope"], "バックエンド")
+
+        with db_connect() as connection:
+            connection.execute(
+                """
+                UPDATE team_members SET status = 'left'
+                WHERE team_id = ? AND user_id = ?
+                """,
+                (team_id, member_id),
+            )
+
+        removed_state = self.client.get(
+            f"/api/state?workspace={team_id}",
+        ).get_json()
+        self.assertNotIn(
+            baton_member_id,
+            {member["id"] for member in removed_state["members"]},
+        )
+
+    def test_baton_handoff_can_be_accepted_with_assignee_and_deadline(self):
+        self.register_and_login()
+        team_id = self.create_team("引き継ぎ受取テスト")
+        page = self.client.get(f"/baton/{team_id}/")
+        token = re.search(rb'data-csrf-token="([^"]+)"', page.data).group(1).decode()
+        member_id = self.client.get(
+            f"/api/state?workspace={team_id}",
+        ).get_json()["members"][0]["id"]
+        created = self.client.post(
+            f"/api/items?workspace={team_id}",
+            json={
+                "k": "hand",
+                "who": member_id,
+                "to": member_id,
+                "next": "フロントからAPIを呼ぶ",
+            },
+            headers={"X-CSRFToken": token},
+        )
+        self.assertEqual(created.status_code, 201)
+
+        accepted = self.client.post(
+            f"/api/items/{created.get_json()['id']}/accept?workspace={team_id}",
+            json={"assignee": member_id, "dueDate": "2026-12-19"},
+            headers={"X-CSRFToken": token},
+        )
+
+        self.assertEqual(accepted.status_code, 200)
+        self.assertEqual(accepted.get_json()["assignee"], member_id)
+        self.assertEqual(accepted.get_json()["dueDate"], "2026-12-19")
+        self.assertIsNotNone(accepted.get_json()["acceptedAt"])
 
     def test_baton_health_records_and_reminders_are_shared_only_with_team(self):
         self.register_and_login("health-owner@example.com")
@@ -409,7 +539,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             "health-member@example.com",
             client=member_client,
         )
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             connection.execute(
                 """
                 INSERT INTO team_members (team_id, user_id, role, status)
@@ -475,7 +605,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             "icebreaker-member@example.com",
             client=member_client,
         )
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             connection.execute(
                 """
                 INSERT INTO team_members (team_id, user_id, role, status)
@@ -580,7 +710,7 @@ class HackathonPagesTestCase(unittest.TestCase):
         for email in ("werewolf-player2@example.com", "werewolf-player3@example.com"):
             client = app.test_client()
             user_id = self.register_and_login(email, client=client)
-            with sqlite3.connect(app.config["DATABASE"]) as connection:
+            with db_connect() as connection:
                 connection.execute(
                     """
                     INSERT INTO team_members (team_id, user_id, role, status)
@@ -707,7 +837,7 @@ class HackathonPagesTestCase(unittest.TestCase):
         )
         self.assertEqual(external.status_code, 302)
 
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             internal_metadata = connection.execute(
                 """
                 SELECT event_format, theme, technologies, has_prize
@@ -725,6 +855,7 @@ class HackathonPagesTestCase(unittest.TestCase):
         self.assertEqual(internal_metadata, ("hybrid", "地域課題", "Python, Flask", 1))
         self.assertEqual(external_metadata, ("offline", "防災", "JavaScript", 1))
 
+    @SQLITE_ONLY
     def test_existing_database_migration_preserves_events(self):
         legacy_path = Path(self.temp_dir.name) / "legacy.db"
         with sqlite3.connect(legacy_path) as connection:
@@ -813,7 +944,7 @@ class HackathonPagesTestCase(unittest.TestCase):
         )
         self.assertIn("すでにエントリー済み".encode(), duplicate.data)
 
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             entries = connection.execute(
                 "SELECT user_id, entry_category FROM entries WHERE taikai_id = ?",
                 (self.internal_event_id,),
@@ -836,7 +967,7 @@ class HackathonPagesTestCase(unittest.TestCase):
         with self.client.session_transaction() as user_session:
             self.assertNotIn("user_id", user_session)
             self.assertIn("totp_setup_user_id", user_session)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             user_id, secret, enabled, role = connection.execute(
                 """
                 SELECT id, totp_secret, totp_enabled, role
@@ -854,7 +985,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             rb'<li class="list-group-item"><code>([A-F0-9]+)</code>',
             setup.data,
         ).group(1).decode()
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             enabled, code_hash = connection.execute(
                 """
                 SELECT users.totp_enabled, totp_recovery_codes.code_hash
@@ -884,7 +1015,7 @@ class HackathonPagesTestCase(unittest.TestCase):
         self.assertEqual(verified.status_code, 302)
         with self.client.session_transaction() as user_session:
             self.assertEqual(user_session["user_id"], user_id)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             used_at = connection.execute(
                 """
                 SELECT used_at FROM totp_recovery_codes
@@ -920,7 +1051,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             },
         )
         self.assertEqual(updated.status_code, 302)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             profile = connection.execute(
                 "SELECT name, bio, skills FROM users WHERE email = 'profile@example.com'"
             ).fetchone()
@@ -996,7 +1127,7 @@ class HackathonPagesTestCase(unittest.TestCase):
                 "gaiyou": "非公開の概要",
             },
         )
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             event_id = connection.execute(
                 "SELECT id FROM Taikai WHERE title = '非公開テスト大会'"
             ).fetchone()[0]
@@ -1032,7 +1163,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             f"/hackathons/{event_id}/entries",
             data={"entry_category": "individual"},
         )
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             entry_id = connection.execute(
                 "SELECT id FROM entries WHERE taikai_id = ?",
                 (event_id,),
@@ -1065,7 +1196,7 @@ class HackathonPagesTestCase(unittest.TestCase):
                 "gaiyou": "概要",
             },
         )
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             event_id = connection.execute(
                 "SELECT id FROM Taikai WHERE title = '審査テスト大会'"
             ).fetchone()[0]
@@ -1080,7 +1211,7 @@ class HackathonPagesTestCase(unittest.TestCase):
                 "winner_count": "1",
             },
         )
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             prize_id = connection.execute(
                 "SELECT id FROM hackathon_prizes WHERE taikai_id = ?",
                 (event_id,),
@@ -1141,7 +1272,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             },
         )
         self.assertEqual(awarded.status_code, 302)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             self.assertEqual(
                 connection.execute(
                     "SELECT COUNT(*) FROM prize_winners WHERE prize_id = ?",
@@ -1170,7 +1301,7 @@ class HackathonPagesTestCase(unittest.TestCase):
                 "gaiyou": "削除確認",
             },
         )
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             event_id = connection.execute(
                 "SELECT id FROM Taikai WHERE title = '削除確認大会'"
             ).fetchone()[0]
@@ -1179,7 +1310,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             data={"title": "違う大会名"},
         )
         self.assertEqual(mismatch.status_code, 302)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             self.assertIsNotNone(
                 connection.execute(
                     "SELECT id FROM Taikai WHERE id = ?",
@@ -1200,7 +1331,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             data={"title": "削除確認大会"},
         )
         self.assertEqual(deleted.status_code, 302)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             self.assertIsNone(
                 connection.execute(
                     "SELECT id FROM Taikai WHERE id = ?",
@@ -1265,7 +1396,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             data={"entry_category": "team", "team_id": joined_team_id},
         )
         self.assertEqual(accepted.status_code, 302)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             entry = connection.execute(
                 """
                 SELECT team_id, entry_category, user_id FROM entries
@@ -1290,7 +1421,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             },
         )
         self.assertEqual(create_response.status_code, 302)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             team_id, invite_code = connection.execute(
                 "SELECT id, invite_code FROM teams WHERE name = 'テストチーム'"
             ).fetchone()
@@ -1320,7 +1451,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             f"/teams/{team_id}/requests/{applicant_id}/approve"
         )
         self.assertEqual(approved.status_code, 302)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             status = connection.execute(
                 "SELECT status FROM team_members WHERE team_id = ? AND user_id = ?",
                 (team_id, applicant_id),
@@ -1337,7 +1468,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             data={"recruiting_role": "Backend"},
         )
         self.assertEqual(settings.status_code, 302)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             role, recruiting = connection.execute(
                 "SELECT recruiting_role, is_recruiting FROM teams WHERE id = ?",
                 (team_id,),
@@ -1353,7 +1484,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             data={"role": "leader"},
         )
         self.assertEqual(transferred.status_code, 302)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             roles = connection.execute(
                 "SELECT user_id, role FROM team_members WHERE team_id = ? ORDER BY user_id",
                 (team_id,),
@@ -1371,7 +1502,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             data={"submit": "送信"},
         )
         self.assertEqual(regenerated.status_code, 302)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             new_invite_code = connection.execute(
                 "SELECT invite_code FROM teams WHERE id = ?",
                 (team_id,),
@@ -1382,7 +1513,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             data={"submit": "送信"},
         )
         self.assertEqual(removed.status_code, 302)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             self.assertIsNone(
                 connection.execute(
                     "SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ?",
@@ -1400,7 +1531,7 @@ class HackathonPagesTestCase(unittest.TestCase):
                 "is_recruiting": "",
             },
         )
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             team_id, invite_code = connection.execute(
                 "SELECT id, invite_code FROM teams WHERE name = '外部大会チーム'"
             ).fetchone()
@@ -1412,7 +1543,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             data={"invite_code": invite_code},
         )
         self.assertEqual(joined.status_code, 302)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             team_id_saved, role, status = connection.execute(
                 "SELECT team_id, role, status FROM team_members WHERE user_id = ?",
                 (member_id,),
@@ -1437,7 +1568,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             },
         )
         self.assertEqual(created.status_code, 302)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             event_id, organizer_id = connection.execute(
                 "SELECT id, organizer_id FROM Taikai WHERE title = '主催テスト大会'"
             ).fetchone()
@@ -1473,7 +1604,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             },
         )
         self.assertEqual(created_team.status_code, 302)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             team_id = connection.execute(
                 "SELECT id FROM teams WHERE name = '作品テストチーム'"
             ).fetchone()[0]
@@ -1481,7 +1612,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             f"/hackathons/{event_id}/entries",
             data={"entry_category": "team", "team_id": str(team_id)},
         )
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             entry_id = connection.execute(
                 "SELECT id FROM entries WHERE taikai_id = ?",
                 (event_id,),
@@ -1527,7 +1658,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             },
         )
         self.assertEqual(added_prize.status_code, 302)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             prize_id, submission_id = connection.execute(
                 """
                 SELECT hackathon_prizes.id, submissions.id
@@ -1573,7 +1704,7 @@ class HackathonPagesTestCase(unittest.TestCase):
         self.assertIn("受賞結果".encode(), public_detail.data)
         self.assertIn("素晴らしい作品です。".encode(), public_detail.data)
 
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             submission_id = connection.execute(
                 "SELECT id FROM submissions WHERE entry_id = ?",
                 (entry_id,),
@@ -1587,7 +1718,7 @@ class HackathonPagesTestCase(unittest.TestCase):
         self.assertIn("更新した最優秀賞".encode(), public_project.data)
         self.assertNotIn("submitter@example.com".encode(), public_project.data)
 
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             connection.execute(
                 "UPDATE Taikai SET submission_deadline = ? WHERE id = ?",
                 ("2000-01-01T00:00:00", event_id),
@@ -1618,7 +1749,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             participant.get(f"/projects/{submission_id}").status_code,
             200,
         )
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             self.assertEqual(
                 connection.execute(
                     "SELECT product_title FROM submissions WHERE id = ?",
@@ -1656,7 +1787,7 @@ class HackathonPagesTestCase(unittest.TestCase):
             },
         )
         self.assertEqual(created.status_code, 302)
-        with sqlite3.connect(app.config["DATABASE"]) as connection:
+        with db_connect() as connection:
             event_id, created_by = connection.execute(
                 "SELECT id, created_by FROM Taikaikizon WHERE title = '掲載する外部大会'"
             ).fetchone()
@@ -1684,6 +1815,7 @@ class HackathonPagesTestCase(unittest.TestCase):
         self.assertIn("更新した外部大会".encode(), public_event.data)
         self.assertIn("外部大会情報を編集".encode(), public_event.data)
 
+    @SQLITE_ONLY
     def test_existing_database_migration_preserves_external_events(self):
         legacy_database = Path(self.temp_dir.name) / "legacy.db"
         with sqlite3.connect(legacy_database) as connection:

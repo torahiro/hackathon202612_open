@@ -8,6 +8,13 @@ import time as time_module
 from datetime import date, datetime, time, timezone
 from functools import wraps
 from pathlib import Path
+import sys
+
+# リポジトリ直下の dbcompat.py(SQLite / Postgres 切り替え部品)を読めるようにする
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.append(_REPO_ROOT)
+import dbcompat  # noqa: E402
 
 import pyotp
 from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
@@ -358,15 +365,15 @@ class AwardForm(FlaskForm):
     submit = SubmitField("受賞を登録")
 
 
-# Vercelでは /tmp 以外に書き込めないので、instance/ を /tmp に置く
-app = Flask(__name__, template_folder="templates",
-            instance_path="/tmp/finder" if os.environ.get("VERCEL") else None)
+# DATABASE_URL(Neon)があればデータは Postgres に保存する。無ければこのフォルダの SQLite を使う
+# Vercel はプログラムのフォルダに書き込めないので、作業用ファイルだけ /tmp に置く(データは置かない)
+instance_path = os.environ.get("FINDER_INSTANCE_PATH")
+if instance_path is None and os.environ.get("VERCEL"):
+    instance_path = "/tmp/g5-hakkason/finder"
+app = Flask(__name__, template_folder="templates", instance_path=instance_path)
 
 
-def _persistent_secret_key():
-    configured = os.environ.get("SECRET_KEY")
-    if configured:
-        return configured
+def _file_secret_key():
     secret_path = Path(app.instance_path) / ".flask-secret-key"
     secret_path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -379,16 +386,21 @@ def _persistent_secret_key():
         return os.urandom(32).hex()
 
 
-app.config["SECRET_KEY"] = _persistent_secret_key()
+app.config["SECRET_KEY"] = dbcompat.stable_secret_key("finder", _file_secret_key)
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = os.environ.get("SESSION_COOKIE_SAMESITE", "Lax")
 app.config["SESSION_COOKIE_SECURE"] = os.environ.get("SESSION_COOKIE_SECURE", "0").lower() in ("1", "true", "yes", "on")
 app.config["WTF_CSRF_TIME_LIMIT"] = int(os.environ.get("WTF_CSRF_TIME_LIMIT", "3600"))
 AUTH_VERSION = "totp-v1"
+# SQLite のときの保存先。Vercel はプログラムのフォルダが読み取り専用なので /tmp(消える)に置く
+_default_sqlite_dir = Path(app.instance_path) if os.environ.get("VERCEL") else Path(app.root_path)
 app.config["DATABASE"] = os.environ.get(
-    "DATABASE_PATH",
-    str(Path(app.instance_path if os.environ.get("VERCEL") else app.root_path) / "users.db"),
+    "FINDER_DATABASE_PATH",
+    os.environ.get("DATABASE_PATH", str(_default_sqlite_dir / "users.db")),
 )
+# Postgres のときにテーブルを入れるスキーマ名(バトンや Revive と名前がぶつからないように分ける)
+app.config["DB_SCHEMA"] = os.environ.get("FINDER_DB_SCHEMA", "finder")
+dbcompat.warn_if_vercel_without_database("finder")
 
 
 _auth_attempts = {}
@@ -423,17 +435,16 @@ def _clear_auth_attempt(key):
 def get_db():
     if "db" not in g:
         database_path = Path(app.config["DATABASE"])
-        database_path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(database_path)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
-        g.db = connection
+        if not dbcompat.using_postgres():
+            database_path.parent.mkdir(parents=True, exist_ok=True)
+        g.db = dbcompat.connect(database_path, app.config["DB_SCHEMA"])
     return g.db
 
 
+_initialized_databases = set()
+
+
 def initialize_database():
-    database_path = Path(app.config["DATABASE"])
-    database_path.parent.mkdir(parents=True, exist_ok=True)
     with app.open_resource("database/schema.sql") as schema_file:
         get_db().executescript(schema_file.read().decode("utf-8"))
     user_columns = {
@@ -856,7 +867,7 @@ def _public_project_rows(submission_id=None):
           AND entries.status = 'approved'
           AND Taikai.is_published = 1
           {submission_filter}
-        GROUP BY submissions.id
+        GROUP BY submissions.id, Taikai.title, entries.team_id, teams.name
         ORDER BY submissions.submitted_at DESC, submissions.id DESC
         """,
         params,
@@ -2806,7 +2817,11 @@ def logout():
 
 @app.before_request
 def ensure_database():
-    initialize_database()
+    # テーブル作成は(DBごとに)最初の1回だけ。毎回やると Postgres では遅くなる
+    database_key = (app.config["DATABASE"], app.config["DB_SCHEMA"], dbcompat.using_postgres())
+    if database_key not in _initialized_databases:
+        initialize_database()
+        _initialized_databases.add(database_key)
     if session.get("user_id") and session.get("auth_version") != AUTH_VERSION:
         session.clear()
 

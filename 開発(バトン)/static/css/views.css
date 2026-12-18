@@ -12,6 +12,8 @@ header h1{font-size:clamp(30px,5vw,44px);font-weight:800}
 .mem{display:flex;gap:6px}
 .to-revive{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:10px;background:var(--teal);color:#0b1433;font-weight:700;text-decoration:none}
 .to-revive:hover{filter:brightness(1.08)}
+.to-portal{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid #26326a;color:#b8c0e6;text-decoration:none}
+.to-portal:hover{color:#fff;border-color:#b8c0e6}
 .av{width:34px;height:34px;border-radius:50%;display:inline-grid;place-items:center;font-size:14px;font-weight:700;color:#0b1433;flex:none}
 nav{display:flex;gap:4px;overflow-x:auto;margin-top:18px;border-bottom:1px solid #26326a}
 nav button{background:none;color:#b8c0e6;border-radius:10px 10px 0 0;white-space:nowrap;padding:0 14px}
@@ -133,6 +135,13 @@ label{display:block;font-size:14px;font-weight:700;margin:10px 0 4px}
 .hc dl{display:grid;grid-template-columns:6.5em minmax(0,1fr);gap:4px 10px;margin:0;font-size:15px}
 .hc dt{color:var(--mut);font-size:14px}.hc dd{margin:0;white-space:pre-wrap}
 .hc dd.stuck{color:var(--red);font-weight:500}
+.handoff-pending{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.handoff-waiting{background:var(--yel)}
+.handoff-accepted{background:var(--teal)}
+.handoff-accept{display:grid;grid-template-columns:minmax(120px,1fr) minmax(150px,1fr) auto;gap:8px;align-items:end;margin-top:8px}
+.handoff-accept label{margin:0}
+.handoff-result{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0 0;color:var(--mut);font-size:14px}
+@media(max-width:520px){.handoff-accept{grid-template-columns:minmax(0,1fr)}}
 .br{font-family:ui-monospace,monospace;font-size:13px;background:var(--soft);padding:1px 6px;border-radius:5px}
 
 .board{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}

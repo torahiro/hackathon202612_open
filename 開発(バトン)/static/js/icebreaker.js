@@ -1,12 +1,14 @@
 const workspace = document.body.dataset.workspaceId;
+const apiPrefix = document.body.dataset.apiPrefix || '';
 const answersList = document.querySelector('#icebreaker-answers');
 const progress = document.querySelector('#icebreaker-progress');
 const syncStatus = document.querySelector('#icebreaker-sync-status');
 
 async function refreshAnswers() {
-  const response = await fetch(`/api/state?workspace=${encodeURIComponent(workspace)}`, {
-    headers: { Accept: 'application/json' },
-  });
+  const response = await fetch(
+    `${apiPrefix}/api/state?workspace=${encodeURIComponent(workspace)}`,
+    { headers: { Accept: 'application/json' } },
+  );
   if (!response.ok) throw new Error('回答を更新できませんでした。');
 
   const state = await response.json();

@@ -9,7 +9,7 @@ import traceback
 from pathlib import Path
 from urllib.parse import urlparse
 
-from flask import Flask, render_template
+from flask import Flask, redirect, render_template, send_from_directory
 from werkzeug.middleware.dispatcher import DispatcherMiddleware
 
 BASE = Path(__file__).resolve().parent
@@ -68,8 +68,6 @@ def _load_app(url_prefix, folder):
     # ログイン情報(Cookie)がアプリ同士で上書きし合わないように分ける
     flask_app.config["SESSION_COOKIE_NAME"] = "session_" + url_prefix.strip("/")
     flask_app.config["SESSION_COOKIE_PATH"] = url_prefix
-    # 「Reviveに投稿」ボタンは同じサイトの /showcase に飛ばす
-    flask_app.config["REVIVE_URL"] = "/showcase"
     return flask_app
 
 
@@ -81,6 +79,20 @@ apps = {
 }
 
 portal = Flask(__name__, template_folder="templates")
+
+
+@portal.get("/favicon.ico")
+def favicon_ico():
+    return redirect("/favicon.svg", code=302)
+
+
+@portal.get("/favicon.svg")
+def favicon_svg():
+    return send_from_directory(
+        BASE / "開発(バトン)" / "static",
+        "favicon.svg",
+        mimetype="image/svg+xml",
+    )
 
 
 @portal.get("/")
@@ -100,10 +112,6 @@ def application(environ, start_response):
             if page.startswith(prefix + "/"):
                 return flask_app(environ, start_response)
     return dispatcher(environ, start_response)
-
-
-# Vercel は「app」という名前を探すので、同じものを app としても出しておく
-app = application
 
 
 if __name__ == "__main__":

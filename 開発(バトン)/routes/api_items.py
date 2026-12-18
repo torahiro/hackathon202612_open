@@ -2,8 +2,11 @@
 
 POST  /api/items                    記録を追加
 PATCH /api/items/<id>               TODOの完了・担当の変更
+POST  /api/items/<id>/accept        引き継ぎを受け取る
 POST  /api/blockers/<id>/resolve    ブロッカーを解決済みにする(解決方法は辞書に入る)
 """
+from datetime import date
+
 from flask import Blueprint, jsonify
 
 from extensions import db
@@ -67,6 +70,34 @@ def update_item(item_id):
         if not _valid_member(data["who"]):
             return json_error("メンバーが見つかりません")
         item.who = data["who"] or ""
+    db.session.commit()
+    return jsonify(item.to_dict())
+
+
+@bp.post("/items/<int:item_id>/accept")
+def accept_handoff(item_id):
+    item = get_or_404(Item, item_id)
+    if item.kind != "hand":
+        return json_error("引き継ぎカードではありません")
+    if item.accepted_at is not None:
+        return json_error("この引き継ぎはすでに受取済みです", 409)
+
+    data = request_data()
+    assignee = str(data.get("assignee", "")).strip()
+    if not assignee or not _valid_member(assignee):
+        return json_error("次の担当者を選んでください")
+
+    due_date = str(data.get("dueDate", "")).strip()
+    try:
+        parsed_due_date = date.fromisoformat(due_date)
+    except ValueError:
+        return json_error("期限を日付で入力してください")
+    if parsed_due_date.isoformat() != due_date:
+        return json_error("期限を日付で入力してください")
+
+    item.assignee = assignee
+    item.due_date = due_date
+    item.accepted_at = now_ms()
     db.session.commit()
     return jsonify(item.to_dict())
 
