@@ -1,1 +1,0 @@
-# hackathon202612_open
